@@ -1263,6 +1263,7 @@ A Client makes a Credential Request to the Credential Endpoint by sending the fo
   * `jwk`: REQUIRED. Object containing a single public key as a JWK used for encrypting the Credential Response.
   * `enc`: REQUIRED. JWE [@!RFC7516] `enc` algorithm [@!RFC7518] for encrypting Credential Responses.
   * `zip`: OPTIONAL. JWE [@!RFC7516] `zip` algorithm [@!RFC7518] for compressing Credential Responses prior to encryption. If absent then compression MUST not be used.
+* `auxiliary_data`: OPTIONAL. A non-empty array of Auxiliary Data Entry objects conveying additional issuance inputs from the Wallet to the Credential Issuer, as defined in (#auxiliary-data).
 
 See (#identifying_credential) for the summary of the options how requested Credential(s) are identified throughout the Issuance flow.
 
@@ -1383,6 +1384,7 @@ The following parameters are used in the JSON-encoded Credential Response body:
 
 * `credentials`: OPTIONAL. Contains an array of one or more issued Credentials. It MUST NOT be used if the `transaction_id` parameter is present. The elements of the array MUST be objects. The number of elements in the `credentials` array matches the number of keys that the Wallet has provided via the `proofs` parameter of the Credential Request, unless the Issuer decides to issue fewer Credentials. Each key provided by the Wallet is used to bind to, at most, one Credential. This specification defines the following parameters to be used inside this object:
   * `credential`: REQUIRED. Contains one issued Credential. The encoding of the Credential depends on the Credential Format and MAY be a string or an object. Credential Formats expressed as binary data MUST be base64url-encoded and returned as a string. More details are defined in the Credential Format Profiles in (#format-profiles).
+  * `auxiliary_data`: OPTIONAL. A non-empty array of Auxiliary Data Entry objects conveying Credential-specific data from the Credential Issuer to the Wallet for the Credential in the same object, as defined in (#auxiliary-data).
 * `transaction_id`: OPTIONAL. String identifying a Deferred Issuance transaction. This parameter is contained in the response if the Credential Issuer cannot immediately issue the Credential. The value is subsequently used to obtain the respective Credential with the Deferred Credential Endpoint (see (#deferred-credential-issuance)). It MUST NOT be used if the `credentials` parameter is present. It MUST be invalidated after the Credential for which it was meant has been obtained by the Wallet.
 * `interval`: REQUIRED if `transaction_id` is present. Contains a positive number that represents the minimum amount of time in seconds that the Wallet SHOULD wait after receiving the response before sending a new request to the Deferred Credential Endpoint. It MUST NOT be used if the `credentials` parameter is present.
 * `notification_id`: OPTIONAL. String identifying one or more Credentials issued in one Credential Response. It MUST be included in the Notification Request as defined in (#notification). It MUST NOT be used if the `credentials` parameter is not present.
@@ -1452,7 +1454,7 @@ If the Credential Request does not contain an Access Token that enables issuance
 
 #### Credential Request Errors {#credential-request-errors}
 
-For errors related to the Credential Request's payload, such as issues with `type`, `format`, `proofs`, encryption parameters, or if the request is denied, the specific error codes from this section MUST be used instead of the generic `invalid_request` parameter defined in Section 3.1 of [@!RFC6750].
+For errors related to the Credential Request's payload, such as issues with `type`, `format`, `proofs`, `auxiliary_data`, encryption parameters, or if the request is denied, the specific error codes from this section MUST be used instead of the generic `invalid_request` parameter defined in Section 3.1 of [@!RFC6750].
 
 If the Wallet is requesting the issuance of a Credential that is not supported by the Credential Endpoint, the HTTP response MUST use the HTTP status code 400 (Bad Request) and set the content type to `application/json` with the following parameters in the JSON-encoded response body:
 
@@ -1463,6 +1465,7 @@ If the Wallet is requesting the issuance of a Credential that is not supported b
   * `invalid_proof`: The `proofs` parameter in the Credential Request is invalid: (1) if the field is missing, or (2) one of the provided key proofs is invalid, or (3) if at least one of the key proofs does not contain a `c_nonce` value (refer to (#nonce-response)).
   * `invalid_nonce`: The `proofs` parameter in the Credential Request uses an invalid nonce: at least one of the key proofs contains an invalid `c_nonce` value. The Wallet should retrieve a new `c_nonce` value (refer to (#nonce-endpoint)).
   * `invalid_encryption_parameters`: This error occurs when the encryption parameters in the Credential Request are either invalid or missing. In the latter case, it indicates that the Credential Issuer requires the Credential Response to be sent encrypted, but the Credential Request does not contain the necessary encryption parameters.
+  * `invalid_auxiliary_data`: The `auxiliary_data` parameter in the Credential Request is missing a required entry, invalid, or unacceptable to the Credential Issuer (see (#auxiliary-data-processing)).
   * `credential_request_denied`: The Credential Request has not been accepted by the Credential Issuer. The Wallet SHOULD treat this error as unrecoverable, meaning if received from a Credential Issuer the Credential cannot be issued. 
 * `error_description`: OPTIONAL. The `error_description` parameter MUST be a human-readable ASCII [@!USASCII] text, providing any additional information used to assist the Client implementers in understanding the occurred error. The values for the `error_description` parameter MUST NOT include characters outside the set `%x20-21 / %x23-5B / %x5D-7E`.
 
@@ -1608,6 +1611,123 @@ If a `zip` (Compression Algorithm) value is specified, then compression is perfo
 When encryption of a message was required but the received message is unencrypted, it SHOULD be rejected.
 
 For security considerations see (#encryption-security-considersations)
+
+# Credential Auxiliary Data {#auxiliary-data}
+
+Credential Auxiliary Data enables exchanging typed data alongside key proofs and Credentials during issuance:
+
+* From the Wallet to the Credential Issuer (`to_issuer`): values supplied by the Wallet for use during issuance or inclusion in the issued Credential, such as a cryptographic commitment to a Wallet-held secret, a Wallet-generated identifier, or a key derivation seed.
+* From the Credential Issuer to the Wallet (`to_wallet`): data associated with an issued Credential instance that stays outside the Credential itself, such as a commitment opening, a key handle, or a revocation witness.
+
+## Auxiliary Data Entry Structure {#auxiliary-data-structure}
+
+An Auxiliary Data Entry is a JSON object containing:
+
+* `id`: REQUIRED. A non-empty string uniquely identifying the entry within its `auxiliary_data`, `to_issuer`, or `to_wallet` array.
+* `type`: REQUIRED. A non-empty string identifying the Auxiliary Data Type, which determines any additional parameters and processing rules for the entry. Types defined outside this specification SHOULD use collision-resistant names, such as URIs.
+
+In Credential Issuer Metadata (`auxiliary_data_supported`, see (#credential-issuer-parameters)), each entry additionally supports:
+
+* `optional`: OPTIONAL. Boolean indicating whether the entry is optional. If omitted, the default value is `false`.
+
+(#auxiliary-data-types) defines a baseline set of Auxiliary Data Types.
+
+## Processing Rules {#auxiliary-data-processing}
+
+Before requesting a Credential, if `auxiliary_data_supported` is present in the Credential Configuration ((#credential-issuer-parameters)):
+
+* The Wallet MUST support every non-optional entry in `to_issuer` and `to_wallet`; otherwise it MUST NOT request that Credential Configuration.
+* In each Credential Request ((#credential-request)), the Wallet MUST include in `auxiliary_data` a matching entry for every non-optional entry in `to_issuer`, MAY include matching entries for optional `to_issuer` entries, and MUST NOT include `auxiliary_data` if `to_issuer` is absent.
+
+When processing a Credential Request, the Credential Issuer MUST reject the request with `invalid_auxiliary_data` ((#credential-request-errors)) if `auxiliary_data` is present when `to_issuer` is not defined, is empty, contains duplicate `id` values, contains an entry not matching `to_issuer` by `id` and `type`, omits a non-optional `to_issuer` entry, or fails validation according to its Auxiliary Data Type or Credential Issuer policy.
+
+In a Credential Response ((#credential-response)) or Deferred Credential Response ((#deferred-credential-response)), if `to_wallet` is defined, the Credential Issuer MUST include `auxiliary_data` in each object of `credentials` with a matching entry (by `id` and `type`) for every non-optional `to_wallet` entry, and MAY include matching entries for optional `to_wallet` entries. If `to_wallet` is absent, `auxiliary_data` MUST NOT be present.
+
+Before storing any Credential from a response, the Wallet MUST verify for each object in `credentials` that every non-optional `to_wallet` entry is present with a matching `id` and `type` (with no duplicate `id`), ignore any optional entry of an unrecognized `type`, and perform all checks defined by the respective Auxiliary Data Type for recognized received entries and sent entries against that Credential. If a required entry is missing or any check fails, the issuance fails and the Wallet MUST NOT store anything from the response.
+
+## Example {#auxiliary-data-example}
+
+The following non-normative example illustrates Credential Auxiliary Data using the `commitment` and `claim_value` types defined in (#auxiliary-data-types) for an ISO mdoc Credential (`org.example.membership.1`).
+
+Excerpt from Credential Issuer Metadata (`credential_configurations_supported`):
+
+```json
+"org.example.membership.1": {
+  "format": "mso_mdoc",
+  "doctype": "org.example.membership.1",
+  "auxiliary_data_supported": {
+    "to_issuer": [
+      {
+        "id": "holder_commitment",
+        "type": "commitment",
+        "alg": "sha-256"
+      },
+      {
+        "id": "member_id",
+        "type": "claim_value",
+        "optional": true
+      }
+    ],
+    "to_wallet": [
+      {
+        "id": "issuer_commitment",
+        "type": "commitment",
+        "alg": "aes-128"
+      }
+    ]
+  }
+}
+```
+
+Credential Request (with `auxiliary_data` in the JSON request body, and line breaks within the JWT value for display purposes only):
+
+```json
+{
+  "credential_configuration_id": "org.example.membership.1",
+  "proofs": {
+    "jwt": [
+      "eyJ0eXAiOiJvcGVuaWQ0dmNpLXByb29mK2p3dCIsImFsZyI6IkVTMjU2Iiwiand
+      rIjp7Imt0eSI6IkVDIiwiY3J2IjoiUC0yNTYiLCJ4IjoiblVXQW9BdjNYWml0aDh
+      FN2kxOU9kYXhPTFlGT3dNLVoyRXVNMDJUaXJUNCIsInkiOiJIc2tIVThCalVpMVU
+      5WHFpN1N3bWo4Z3dBS18weGtjRGpFV183MVNvc0VZIn19.eyJhdWQiOiJodHRwcz
+      ovL2NyZWRlbnRpYWwtaXNzdWVyLmV4YW1wbGUuY29tIiwiaWF0IjoxNzkyNTc2MD
+      AwLCJub25jZSI6IkxhclJHU2JtVVBZdFJZTzZCUTR5bjgifQ.example-sig"
+    ]
+  },
+  "auxiliary_data": [
+    {
+      "id": "holder_commitment",
+      "type": "commitment",
+      "commitment": "JhQM6yeuK84BoGVVSxbLL9HjjeiBERnWHEZSIIMqwd0"
+    },
+    {
+      "id": "member_id",
+      "type": "claim_value",
+      "value": "ak0tNGYxYzJhOWU"
+    }
+  ]
+}
+```
+
+Credential Response (with `auxiliary_data` beside each Credential in `credentials`):
+
+```json
+{
+  "credentials": [
+    {
+      "credential": "ompuYW1lU3BhY2Vz...",
+      "auxiliary_data": [
+        {
+          "id": "issuer_commitment",
+          "type": "commitment",
+          "opening": "So-cHS4_SltsfY6fChssPQ"
+        }
+      ]
+    }
+  ],
+  "notification_id": "3fwe98js"
+}
+```
 
 # Notification Endpoint {#notification-endpoint}
 
@@ -1842,6 +1962,9 @@ This specification defines the following Credential Issuer Metadata parameters:
         * `uri`: REQUIRED. String value that contains a URI where the Wallet can obtain the background image of the Credential from the Credential Issuer. The Wallet needs to determine the scheme, since the URI value could use the `https:` scheme, the `data:` scheme, etc.
       * `text_color`: OPTIONAL. String value of a text color of the Credential represented as numerical color values defined in CSS Color Module Level 3 [@!CSS-Color].
     * `claims`: OPTIONAL. A non-empty array of claims description objects as defined in (#claims-description-issuer-metadata).
+  * `auxiliary_data_supported`: OPTIONAL. Object describing the Credential Auxiliary Data entries (see (#auxiliary-data)) used when issuing this Credential Configuration. It MUST contain at least one of `to_issuer` or `to_wallet`.
+    * `to_issuer`: OPTIONAL. A non-empty array of Auxiliary Data Entry objects accepted from the Wallet in a Credential Request ((#credential-request)).
+    * `to_wallet`: OPTIONAL. A non-empty array of Auxiliary Data Entry objects returned by the Credential Issuer alongside each Credential in a Credential Response ((#credential-response)) or Deferred Credential Response ((#deferred-credential-response)).
 
 An Authorization Server that only supports the Pre-Authorized Code grant type MAY omit the `response_types_supported` parameter in its metadata despite [@!RFC8414] mandating it.
 
@@ -1989,6 +2112,10 @@ It is important that the Wallet component responsible for encryption can establi
 In cases where the application-layer encryption begins and terminates in the same component as TLS, it provides no additional protection.
 
 While application-layer encryption can enhance the confidentiality of data in transit, it does not protect against other threats, such as access token theft, client impersonation, or other forms of unauthorized access. These risks must be mitigated through additional security measures.
+
+## Credential Auxiliary Data {#auxiliary-data-security}
+
+Auxiliary Data Entries ((#auxiliary-data)) may carry secret material, such as commitment openings, cryptographic seeds, key handles, or revocation witnesses. Wallets MUST protect secret auxiliary data at rest with protections comparable to cryptographic key material and MUST NOT disclose it to unauthorized parties; see (#encryption-security-considersations) for protecting sensitive data in transit beyond TLS.
 
 # Implementation Considerations
 
@@ -2500,6 +2627,28 @@ regulation), the Credential Issuer should properly authenticate the Wallet and e
           </author>
           <date Month="August" year="2022"/>
         </front>
+</reference>
+
+<reference anchor="FIPS-180-4" target="https://doi.org/10.6028/NIST.FIPS.180-4">
+        <front>
+          <title>Secure Hash Standard (SHS)</title>
+          <author>
+            <organization>National Institute of Standards and Technology</organization>
+          </author>
+          <date month="August" year="2015"/>
+        </front>
+        <seriesInfo name="FIPS" value="PUB 180-4"/>
+</reference>
+
+<reference anchor="FIPS-197" target="https://doi.org/10.6028/NIST.FIPS.197-upd1">
+        <front>
+          <title>Advanced Encryption Standard (AES)</title>
+          <author>
+            <organization>National Institute of Standards and Technology</organization>
+          </author>
+          <date month="May" year="2023"/>
+        </front>
+        <seriesInfo name="FIPS" value="PUB 197"/>
 </reference>
 
 <reference anchor="IANA.JOSE" target="https://www.iana.org/assignments/jose">
@@ -3490,6 +3639,54 @@ To validate a key proof, the Credential Issuer MUST ensure that:
 
 These checks may be performed in any order.
 
+# Auxiliary Data Types {#auxiliary-data-types}
+
+This appendix defines Auxiliary Data Types for use with Credential Auxiliary Data ((#auxiliary-data)).
+
+## `commitment` {#auxiliary-data-type-commitment}
+
+The `commitment` Auxiliary Data Type exchanges a cryptographic commitment to a byte string (its opening) or the opening itself, where the issued Credential holds the commitment. Entries of this type can be used in both `to_issuer` and `to_wallet`. The `opening` parameter carries secret material and MUST be protected by the Wallet as described in (#auxiliary-data-security).
+
+### Credential Issuer Metadata
+
+* `alg`: REQUIRED. Case-sensitive string identifying the commitment function that computes the commitment from the opening. This specification defines `sha-256` ((#commitment-sha-256)) and `aes-128` ((#commitment-aes-128)). A Wallet treats an entry with an unrecognized `alg` value as an entry of an unrecognized `type`.
+
+### Credential Request (`to_issuer`)
+
+* `commitment`: REQUIRED. String holding the base64url-encoded commitment bytes.
+
+### Credential Response (`to_wallet`)
+
+* `opening`: REQUIRED. String holding the base64url-encoded opening bytes.
+
+### Verification
+
+For `to_issuer` entries, the Credential Issuer MUST verify that `commitment` decodes to the output length defined by `alg` and write it into the Credential. After receiving the Credential, the Wallet MUST verify that the Credential holds the commitment it sent.
+
+For `to_wallet` entries, before storing the Credential, the Wallet MUST verify `opening` against the corresponding commitment in the accompanying Credential according to `alg`.
+
+### `sha-256` {#commitment-sha-256}
+
+The commitment is the SHA-256 digest [@!FIPS-180-4] of the opening byte string. The Wallet verifies an `opening` by checking that its SHA-256 digest equals the commitment in the Credential.
+
+### `aes-128` {#commitment-aes-128}
+
+The opening is a 16-byte key `k`, and the commitment is `AES-128-Enc(k, m_1) || ... || AES-128-Enc(k, m_n)` where `m_1`, ..., `m_n` are the 16-byte blocks of a message `m` (the last block padded with zero bytes if necessary) and `AES-128-Enc(k, b)` is the AES-128 block cipher [@!FIPS-197] applied to a single 16-byte block `b` under `k`.
+
+The Credential Type specification defines the length and content of `m`, fixing at least one 16-byte block to a known constant. A Wallet supports `aes-128` for an entry only if it knows those constant block(s), and verifies an `opening` by decrypting each 16-byte block of the commitment under `k` and checking that the constant block(s) match.
+
+## `claim_value` {#auxiliary-data-type-claim-value}
+
+The `claim_value` Auxiliary Data Type carries a claim value supplied by the Wallet for the Credential Issuer to write into the issued Credential (for example, a Wallet-generated subject identifier). Entries of this type are used in `to_issuer` only.
+
+### Credential Request (`to_issuer`)
+
+* `value`: REQUIRED. The claim value supplied by the Wallet. In a JSON-based Credential (such as `dc+sd-jwt`), it is the claim's JSON value. In a CBOR-based Credential (such as `mso_mdoc`), it is a string containing the base64url-encoded CBOR encoding [@!RFC8949] of the claim's value.
+
+### Verification
+
+The Credential Issuer MUST verify that `value` is valid for the corresponding claim and write it into the issued Credential. After receiving the Credential, the Wallet MUST verify that the issued Credential holds the value it sent.
+
 # IANA Considerations
 
 ## OAuth URI Registry
@@ -3817,3 +4014,4 @@ The technology described in this specification was made available from contribut
    * use OAuth 2.0 for First-Party Applications as basis for Interactive Authorization
    * add back removal of any terminating `/` from the Credential Issuer Identifier when forming the Credential Issuer Metadata URL
    * update IA HTTP response codes for consistency with First-Party Application draft-4
+   * add Credential Auxiliary Data (`auxiliary_data` and `auxiliary_data_supported`) and baseline Auxiliary Data Types appendix
