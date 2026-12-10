@@ -332,7 +332,7 @@ The following is a non-normative example of `KeyData` for a Wallet Encryption Ke
   "client_public_key": {
     "kty": "EC",
     "crv": "P-256",
-    "alg": "HPKE-P256-SHA256-A128GCM",
+    "alg": "HPKE-0",
     "kid": "wek-1",
     "x": "TCAER19Zvu3OHF4j4W4vfSVoHIP1ILilDls7vCeGemc",
     "y": "ZxjiWWbZMQGHVWKVQ4hbSIirsVfuecCE6t4jT9F2HZQ"
@@ -359,7 +359,7 @@ where the decoded `key-attestation+jwt` is:
     {
       "kty": "EC",
       "crv": "P-256",
-      "alg": "HPKE-P256-SHA256-A128GCM",
+      "alg": "HPKE-0",
       "kid": "wek-1",
       "x": "TCAER19Zvu3OHF4j4W4vfSVoHIP1ILilDls7vCeGemc",
       "y": "ZxjiWWbZMQGHVWKVQ4hbSIirsVfuecCE6t4jT9F2HZQ"
