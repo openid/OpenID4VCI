@@ -256,7 +256,7 @@ The JweEncryptedPayload is the data structure used to represent an encrypted pay
 | purpose    | string              | **OPTIONAL**: Optional `purpose` hint.                                                                  |
 | extensions | object              | **OPTIONAL**: Implementation-specific extension fields.                                                 |
 
-The JWE MUST include the `alg` and `enc` parameters. Additionally, if the `jwk` used in encryption included a `kid` it MUST include the `kid` parameter. When the origin is WALLET_CLIENT then the content MUST be a JWS (as specified in Client Encrypted Payloads section).
+The JWE MUST include the `alg` parameter. Additionally, if the `jwk` used in encryption included a `kid` it MUST include the `kid` parameter. When the origin is WALLET_CLIENT then the content MUST be a JWS (as specified in Client Encrypted Payloads section).
 
 ### Client Encrypted Payload {#client-encrypted-payload}
 
